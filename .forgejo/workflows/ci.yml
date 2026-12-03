@@ -7,9 +7,9 @@
 #   macos  the tests in the macOS guest beside the macos-x86_64 runner (Tahoe), over ssh and the 9p
 #          share (.forgejo/ci/runner-guest.sh, guest.sh); there the lzfse and lzvn tests also compare
 #          with macOS's own compression_tool. Not measured: coverage comes from the Linux tests.
-#   fuzz   every fuzz target, one after another in one job so a run does not hold the shared runner
-#          with eight: 30 seconds each on a push or pull request, the ten minutes PLAN.md asks for
-#          each weekly and on a manual run.
+#   fuzz   every fuzz target, one after another in two jobs of four so a run does not hold the
+#          shared runners with eight: 30 seconds each on a push or pull request, the ten minutes
+#          PLAN.md asks for each weekly and on a manual run.
 #
 # The local PowerPC disk images (utm-archives/, realdisk_test.go) are not available here, so those
 # tests skip; the fixtures in testdata/images reach the same code.
@@ -42,7 +42,7 @@ env:
 
 jobs:
   lint:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: https://github.com/actions/checkout@v7
       - uses: https://github.com/actions/setup-go@v5
@@ -67,7 +67,7 @@ jobs:
           done
 
   test:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     steps:
       - uses: https://github.com/actions/checkout@v7
       - uses: https://github.com/actions/setup-go@v5
@@ -121,7 +121,7 @@ jobs:
           exit $status
 
   build:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         target: [linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64]
@@ -157,23 +157,31 @@ jobs:
         run: sh src/.forgejo/ci/runner-guest.sh
 
   fuzz:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    runs-on: ubuntu-latest
+    # Two shards of four targets: at ten minutes each, all eight in one job would pass the runners'
+    # one-hour limit (the weekly runs until 2026-11-30 were cancelled at 1h).
+    strategy:
+      fail-fast: false
+      matrix:
+        targets:
+          - ./apm:FuzzRead ./hfsplus:FuzzVolumeHeader ./hfsplus:FuzzBTreeNode ./hfsplus:FuzzJournal
+          - ./hfsplus:FuzzDecmpfs ./hfsplus:FuzzNameToHFS ./lzvn:FuzzDecode ./lzfse:FuzzDecode
+    timeout-minutes: 55
     steps:
       - uses: https://github.com/actions/checkout@v7
       - uses: https://github.com/actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Fuzz
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           case "${{ forgejo.event_name }}" in
           schedule | workflow_dispatch) fuzztime=10m ;;
           *) fuzztime=30s ;;
           esac
           status=0
-          for target in ./apm:FuzzRead ./hfsplus:FuzzVolumeHeader ./hfsplus:FuzzBTreeNode \
-            ./hfsplus:FuzzJournal ./hfsplus:FuzzDecmpfs ./hfsplus:FuzzNameToHFS \
-            ./lzvn:FuzzDecode ./lzfse:FuzzDecode; do
+          for target in $TARGETS; do
             pkg=${target%%:*} name=${target#*:}
             echo "::group::$pkg $name ($fuzztime)"
             go test -run='^$' -fuzz="^$name\$" -fuzztime="$fuzztime" "$pkg" || status=1
@@ -183,5 +191,5 @@ jobs:
       - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         if: failure()
         with:
-          name: fuzz-corpus
+          name: fuzz-corpus-${{ strategy.job-index }}
           path: "**/testdata/fuzz/**"
