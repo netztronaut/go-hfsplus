@@ -58,10 +58,8 @@ func (v *volume) lookup(ctx context.Context, parent uint32, name []uint16) (*Rec
 	if err != nil || !exact {
 		return nil, err
 	}
-	key, data, err := v.catalog.key(n, i)
-	if err != nil {
-		return nil, err
-	}
+	// search decoded record i's key to find it equal, so neither decoding can fail here.
+	key, data, _ := v.catalog.key(n, i)
 	r, ok, err := decodeRecord(data)
 	if err != nil {
 		return nil, corruptNode(v.catalog.name, n.num, "record %d: %v", i, err)
@@ -87,10 +85,7 @@ func (v *volume) thread(ctx context.Context, cnid uint32) (parent uint32, name [
 	if !exact {
 		return 0, nil, false, fs.ErrNotExist
 	}
-	_, data, err := v.catalog.key(n, i)
-	if err != nil {
-		return 0, nil, false, err
-	}
+	_, data, _ := v.catalog.key(n, i) // decoded by search already
 	if len(data) < 10 {
 		return 0, nil, false, corruptNode(v.catalog.name, n.num, "thread record %d is %d bytes", i, len(data))
 	}
@@ -241,10 +236,7 @@ func (v *volume) overflow(cnid uint32, forkType uint8) func(context.Context, uin
 		if err != nil || !exact {
 			return nil, err
 		}
-		_, data, err := v.extents.key(n, i)
-		if err != nil {
-			return nil, err
-		}
+		_, data, _ := v.extents.key(n, i) // decoded by search already
 		if len(data) < 64 {
 			return nil, corruptNode(v.extents.name, n.num, "extent record %d is %d bytes", i, len(data))
 		}

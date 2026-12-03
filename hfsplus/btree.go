@@ -213,10 +213,9 @@ func (t *btree) search(ctx context.Context, cmp keyCompare) (*node, int, bool, e
 	}
 	num := t.root
 	height := t.depth
-	for level := 0; ; level++ {
-		if level >= maxTreeDepth || level >= t.depth {
-			return nil, 0, false, corruptNode(t.name, num, "deeper than the tree's depth %d", t.depth)
-		}
+	// Each level must be one lower than the last and height 1 a leaf, so the descent ends within
+	// the tree's depth, which openBTree bounds by maxTreeDepth.
+	for {
 		n, err := t.node(ctx, num)
 		if err != nil {
 			return nil, 0, false, err

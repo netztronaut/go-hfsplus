@@ -15,43 +15,57 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
 
 func main() {
+	if err := command(os.Args[1:], os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "gen/unicode:", err)
+		exit(1)
+	}
+}
+
+// exit is os.Exit; tests replace it.
+var exit = os.Exit
+
+// command runs the generator with args (without the program name); the
+// report and flag errors go to stderr.
+func command(args []string, stderr io.Writer) error {
+	fs := flag.NewFlagSet("unicode", flag.ContinueOnError)
+	fs.SetOutput(stderr)
 	var (
-		measure  = flag.Bool("measure", false, "measure the running macOS kernel and rewrite testdata/")
-		testdata = flag.String("testdata", "internal/gen/unicode/testdata", "measurement and UCD directory")
-		out      = flag.String("o", "hfsplus/unicode_tables.go", "output file")
-		work     = flag.String("work", "", "scratch directory for disk images (default: a temporary directory)")
+		measure  = fs.Bool("measure", false, "measure the running macOS kernel and rewrite testdata/")
+		testdata = fs.String("testdata", "internal/gen/unicode/testdata", "measurement and UCD directory")
+		out      = fs.String("o", "hfsplus/unicode_tables.go", "output file")
+		work     = fs.String("work", "", "scratch directory for disk images (default: a temporary directory)")
 	)
-	flag.Parse()
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
 	u, err := readUCD(filepath.Join(*testdata, "UnicodeData-3.2.0.txt.gz"))
 	if err != nil {
-		fatal(err)
+		return err
 	}
 	if *measure {
 		w := *work
 		if w == "" {
 			w, err = os.MkdirTemp("", "hfsunicode")
 			if err != nil {
-				fatal(err)
+				return err
 			}
 			defer os.RemoveAll(w)
 		}
 		if err := runMeasure(w, *testdata, u); err != nil {
-			fatal(err)
+			return err
 		}
 	}
-	if err := generate(u, *testdata, *out); err != nil {
-		fatal(err)
-	}
-}
-
-func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "gen/unicode:", err)
-	os.Exit(1)
+	return generate(u, *testdata, *out, stderr)
 }

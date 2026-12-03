@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,7 +102,8 @@ func (m *measured) storedOf(r rune) []uint16 {
 	return []uint16{uint16(r)}
 }
 
-func generate(u *ucd, testdata, out string) error {
+// generate writes the tables to out, the report to stderr.
+func generate(u *ucd, testdata, out string, stderr io.Writer) error {
 	m, err := loadMeasured(testdata)
 	if err != nil {
 		return err
@@ -117,11 +119,11 @@ func generate(u *ucd, testdata, out string) error {
 	verifyPresent(m, rep)
 
 	for _, l := range rep.lines {
-		fmt.Fprintln(os.Stderr, l)
+		fmt.Fprintln(stderr, l)
 	}
 	if len(rep.fails) > 0 {
 		for _, f := range rep.fails {
-			fmt.Fprintln(os.Stderr, "FAIL:", f)
+			fmt.Fprintln(stderr, "FAIL:", f)
 		}
 		return fmt.Errorf("%d verification failures; %s not written", len(rep.fails), out)
 	}

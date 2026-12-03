@@ -32,11 +32,13 @@ type CorruptError struct {
 	Node      uint32 // B-tree node number, when the structure is a B-tree node
 	Offset    int64  // byte offset on the volume (or in the fork, as Detail says), -1 if none
 	Detail    string
+
+	inNode bool // Node is set: the inconsistency is within that node
 }
 
 func (e *CorruptError) Error() string {
 	s := "hfsplus: corrupt " + e.Structure
-	if e.Structure != "" && isBTree(e.Structure) {
+	if e.inNode {
 		s += fmt.Sprintf(" node %d", e.Node)
 	}
 	if e.Offset >= 0 {
@@ -50,16 +52,12 @@ func (e *CorruptError) Error() string {
 
 func (e *CorruptError) Unwrap() error { return ErrCorrupt }
 
-func isBTree(s string) bool {
-	return len(s) > 7 && s[len(s)-7:] == "B-tree"
-}
-
 func corrupt(structure string, offset int64, format string, args ...any) error {
 	return &CorruptError{Structure: structure, Offset: offset, Detail: fmt.Sprintf(format, args...)}
 }
 
 func corruptNode(tree string, node uint32, format string, args ...any) error {
-	return &CorruptError{Structure: tree, Node: node, Offset: -1, Detail: fmt.Sprintf(format, args...)}
+	return &CorruptError{Structure: tree, Node: node, Offset: -1, Detail: fmt.Sprintf(format, args...), inNode: true}
 }
 
 // UnsupportedError names a feature the reader does not implement.

@@ -110,7 +110,6 @@ type measurement struct {
 	storable       map[uint16]rune   // unit -> an input code point stored as exactly that unit
 	nonzero        []uint16          // units the kernel reorders (non-zero combining class)
 	foldX          []orderEntry      // the "x"+c directory in on-disk order
-	facts          []string
 }
 
 func runMeasure(work, testdata string, u *ucd) error {
