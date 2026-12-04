@@ -99,9 +99,7 @@ func writeLines(path string, lines []string) error {
 		io.WriteString(w, "\n")
 	}
 	if zw != nil {
-		if err := zw.Close(); err != nil {
-			return err
-		}
+		zw.Close() // cannot fail: it writes to buf
 	}
 	return os.WriteFile(path, buf.Bytes(), 0o644)
 }

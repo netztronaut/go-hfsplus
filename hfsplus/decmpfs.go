@@ -128,8 +128,7 @@ func (v *volume) openDecmpfs(ctx context.Context, rec *Record, a *attribute) (*d
 			return nil, unsupported("decmpfs compression type %d (CNID %d)", h.Type, rec.CNID)
 		}
 	}
-	switch {
-	case decmpfsInline(h.Type):
+	if decmpfsInline(h.Type) {
 		if d.size > maxInlineSize {
 			return nil, unsupported("decmpfs attribute-held file of %d bytes (CNID %d)", d.size, rec.CNID)
 		}
@@ -152,20 +151,19 @@ func (v *volume) openDecmpfs(ctx context.Context, rec *Record, a *attribute) (*d
 			return nil, err
 		}
 		return d, nil
-	case decmpfsInRsrc(h.Type):
-		f, err := v.newFork(fmt.Sprintf("resource fork of CNID %d", rec.CNID), rec.ResourceFork, v.overflow(rec.CNID, forkResource))
-		if err != nil {
-			return nil, err
-		}
-		d.rsrc = forkReader{ctx: ctx, f: f}
-		d.rsrcLen = f.size
-		d.nchunks = (d.size + decmpfsChunkSize - 1) / decmpfsChunkSize
-		if err := d.readTable(); err != nil {
-			return nil, err
-		}
-		return d, nil
 	}
-	return nil, unsupported("decmpfs compression type %d (CNID %d)", h.Type, rec.CNID)
+	// The data is in the resource fork: every other type was refused above.
+	f, err := v.newFork(fmt.Sprintf("resource fork of CNID %d", rec.CNID), rec.ResourceFork, v.overflow(rec.CNID, forkResource))
+	if err != nil {
+		return nil, err
+	}
+	d.rsrc = forkReader{ctx: ctx, f: f}
+	d.rsrcLen = f.size
+	d.nchunks = (d.size + decmpfsChunkSize - 1) / decmpfsChunkSize
+	if err := d.readTable(); err != nil {
+		return nil, err
+	}
+	return d, nil
 }
 
 func (d *decmpfsFile) fail(format string, args ...any) error {

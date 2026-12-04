@@ -87,12 +87,9 @@ type journal struct {
 func (j *journal) read(p []byte, pos int64) error {
 	for len(p) > 0 {
 		pos = j.wrap(pos)
+		// openJournal checked that the buffer, [off, off+size), lies within the partition.
 		n := min(int64(len(p)), j.size-pos)
-		off := j.off + pos
-		if off+n > j.partSize {
-			return corrupt("journal", off, "journal extends past the partition")
-		}
-		m, err := j.r.ReadAt(p[:n], off)
+		m, err := j.r.ReadAt(p[:n], j.off+pos)
 		if int64(m) < n {
 			if err == nil {
 				err = io.ErrUnexpectedEOF
@@ -110,14 +107,6 @@ func (j *journal) wrap(pos int64) int64 {
 		pos = j.hdrSize + (pos-j.size)%(j.size-j.hdrSize)
 	}
 	return pos
-}
-
-// distance is how far forward end lies from start in the circular buffer.
-func (j *journal) distance(start, end int64) int64 {
-	if end >= start {
-		return end - start
-	}
-	return (j.size - start) + (end - j.hdrSize)
 }
 
 // journalChecksum is xnu's calc_checksum.

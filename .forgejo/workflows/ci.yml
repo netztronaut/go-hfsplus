@@ -1,41 +1,145 @@
-# CI on git.stei.gr, on its runners: ubuntu-latest and the macos-x86_64 Tahoe guest.
+# CI for the go-hfsplus library, following https://git.stei.gr/docs/build.
 #
-#   test   Linux (ubuntu-latest): gofmt, vet, the tests with and without the race detector, the
-#          diskfs module, and cross-builds.
-#   macos  The tests in the macOS guest beside the macos-x86_64 runner (Tahoe), over ssh and the 9p
-#          share, as the other macos components reach it (.forgejo/ci/runner-guest.sh, guest.sh);
-#          there the lzfse and lzvn tests also compare with macOS's own compression_tool.
-#   fuzz   Every fuzz target, one after another in one job so a push does not hold the shared
-#          runner with eight: 30 seconds each on a push or pull request, the ten minutes PLAN.md asks
-#          for each weekly and on a manual run.
+#   lint   gofmt, go mod tidy, go vet, staticcheck and govulncheck, for both modules (. and diskfs)
+#   test   go test -race with coverage for both modules, uploaded to gocov (code.stei.gr/coverage,
+#          workspace macos) as the parts "hfsplus" and "diskfs", then a coverage gate on each
+#   build  cross-builds (CGO_ENABLED=0) for linux, darwin and windows
+#   macos  the tests in the macOS guest beside the macos-x86_64 runner (Tahoe), over ssh and the 9p
+#          share (.forgejo/ci/runner-guest.sh, guest.sh); there the lzfse and lzvn tests also compare
+#          with macOS's own compression_tool. Not measured: coverage comes from the Linux tests.
+#   fuzz   every fuzz target, one after another in two jobs of four so a run does not hold the
+#          shared runners with eight: 30 seconds each on a push or pull request, the ten minutes
+#          PLAN.md asks for each weekly and on a manual run.
+#
+# The local PowerPC disk images (utm-archives/, realdisk_test.go) are not available here, so those
+# tests skip; the fixtures in testdata/images reach the same code.
+#
+# Secrets: none. The gocov upload authenticates with the job's OIDC identity token from git.stei.gr
+# (enable-openid-connect below); gocov trusts https://git.stei.gr/api/actions for the connected
+# workspace "macos". A GOCOV_TOKEN secret, if one is ever set, is used instead.
+#
+# Publishes nothing: a library is released by its tag (go get netztronaut.de/go-hfsplus@vX.Y.Z,
+# and diskfs/vX.Y.Z for the diskfs module).
+
 name: ci
+
+# Lets jobs mint an OIDC identity token: the gocov upload's credential.
+enable-openid-connect: true
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
 
+env:
+  GOCOV_VERSION: v0.38.0
+  # Total statement coverage of each module on Linux; keep it at 100 with the tests.
+  COVERAGE_MIN: "100"
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - uses: https://github.com/actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "not gofmt-ed:"; echo "$out"; exit 1; fi
+      - name: Lint both modules
+        run: |
+          for dir in . diskfs; do
+            echo "::group::$dir"
+            (
+              cd "$dir"
+              go mod tidy -diff
+              go vet ./...
+              go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+              go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+            )
+            echo "::endgroup::"
+          done
+
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: https://github.com/actions/checkout@v7
+      - uses: https://github.com/actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: CGO_ENABLED=0 go test ./...
-      - run: go test -race ./...
-      - run: go vet ./... && go test ./...
+      - name: Test with coverage
+        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
+      - name: Test diskfs with coverage
         working-directory: diskfs
-      - run: |
-          for target in linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            echo "$target"
-            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build ./...
+        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
+      - name: Coverage summary
+        run: |
+          go tool cover -func=coverage.out | tail -n 1
+          (cd diskfs && go tool cover -func=coverage.out | tail -n 1)
+      - name: Upload coverage to gocov
+        env:
+          GOCOV_TOKEN: ${{ secrets.GOCOV_TOKEN }}
+          GOCOV_SERVER: https://code.stei.gr/coverage
+        run: |
+          # Without a token the CLI uploads with the job's OIDC identity token.
+          if [ -z "$GOCOV_TOKEN" ] && [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "::warning::neither GOCOV_TOKEN nor an OIDC identity token (fork pull request?); skipping the upload"
+            exit 0
+          fi
+          arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
+          base="https://github.com/gocov/gocov/releases/download/$GOCOV_VERSION"
+          bin="$HOME/.cache/gocov/gocov-$GOCOV_VERSION-linux-$arch"
+          if [ ! -x "$bin" ]; then
+            mkdir -p "$(dirname "$bin")"
+            curl -fsSL "$base/gocov-linux-$arch" -o "$bin.download"
+            curl -fsSL "$base/checksums.txt" -o "$bin.checksums"
+            want=$(awk -v f="gocov-linux-$arch" '$2 == f {print $1}' "$bin.checksums")
+            echo "$want  $bin.download" | sha256sum -c -
+            chmod +x "$bin.download"
+            mv "$bin.download" "$bin"
+          fi
+          "$bin" upload -part hfsplus coverage.out
+          "$bin" upload -part diskfs diskfs/coverage.out
+      - name: Coverage gate
+        run: |
+          status=0
+          for dir in . diskfs; do
+            total=$(cd "$dir" && go tool cover -func=coverage.out | awk '/^total:/ {sub("%", "", $3); print $3}')
+            echo "$dir: total coverage ${total}%, minimum ${COVERAGE_MIN}%"
+            if ! awk -v t="$total" -v m="$COVERAGE_MIN" 'BEGIN { exit !(t >= m) }'; then
+              echo "::error::$dir: coverage ${total}% is below ${COVERAGE_MIN}%"
+              (cd "$dir" && go tool cover -func=coverage.out | awk '$3 != "100.0%"')
+              status=1
+            fi
           done
+          exit $status
+
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64]
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - uses: https://github.com/actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build for ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          export GOOS=${TARGET%/*} GOARCH=${TARGET#*/} CGO_ENABLED=0
+          go build ./...
+          go vet ./...
+          cd diskfs
+          go build ./...
+          go vet ./...
 
   macos:
     runs-on: macos-x86_64
@@ -54,30 +158,38 @@ jobs:
 
   fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # Two shards of four targets: at ten minutes each, all eight in one job would pass the runners'
+    # one-hour limit (the weekly runs until 2026-11-30 were cancelled at 1h).
+    strategy:
+      fail-fast: false
+      matrix:
+        targets:
+          - ./apm:FuzzRead ./hfsplus:FuzzVolumeHeader ./hfsplus:FuzzBTreeNode ./hfsplus:FuzzJournal
+          - ./hfsplus:FuzzDecmpfs ./hfsplus:FuzzNameToHFS ./lzvn:FuzzDecode ./lzfse:FuzzDecode
+    timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: https://github.com/actions/checkout@v7
+      - uses: https://github.com/actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Fuzz
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           case "${{ forgejo.event_name }}" in
           schedule | workflow_dispatch) fuzztime=10m ;;
           *) fuzztime=30s ;;
           esac
           status=0
-          for target in ./apm:FuzzRead ./hfsplus:FuzzVolumeHeader ./hfsplus:FuzzBTreeNode \
-            ./hfsplus:FuzzJournal ./hfsplus:FuzzDecmpfs ./hfsplus:FuzzNameToHFS \
-            ./lzvn:FuzzDecode ./lzfse:FuzzDecode; do
+          for target in $TARGETS; do
             pkg=${target%%:*} name=${target#*:}
             echo "::group::$pkg $name ($fuzztime)"
             go test -run='^$' -fuzz="^$name\$" -fuzztime="$fuzztime" "$pkg" || status=1
             echo "::endgroup::"
           done
           exit $status
-      - uses: actions/upload-artifact@v3
+      - uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         if: failure()
         with:
-          name: fuzz-corpus
+          name: fuzz-corpus-${{ strategy.job-index }}
           path: "**/testdata/fuzz/**"

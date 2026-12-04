@@ -102,9 +102,8 @@ func (m *measurement) measureProbe() error {
 		idx = append(idx, j)
 	}
 	slices.Sort(idx)
-	prefixes := []rune("0123456789abcdefghijklmnopqrstuvwxyz")
 	var names []string
-	for _, p := range prefixes {
+	for _, p := range "0123456789abcdefghijklmnopqrstuvwxyz" {
 		for _, j := range idx {
 			names = append(names, string(p)+string(reps[j].input))
 		}

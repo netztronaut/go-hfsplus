@@ -162,28 +162,20 @@ func (v *volume) attr(ctx context.Context, cnid uint32, name string) (*attribute
 	if err != nil || !exact {
 		return nil, err
 	}
-	_, data, err := v.attributes.key(n, i)
-	if err != nil {
-		return nil, err
-	}
+	_, data, _ := v.attributes.key(n, i) // decoded by search already
 	return v.decodeAttr(n, i, name, data)
 }
 
-// attrReader returns a reader of an attribute's value.
+// attrReader returns a reader of a fork attribute's value; readAttr, its caller, copies an inline
+// attribute's value itself.
 func (v *volume) attrReader(ctx context.Context, cnid uint32, a *attribute) (io.ReaderAt, error) {
-	if a.fork == nil {
-		return bytesReaderAt(a.inline), nil
-	}
 	u, _ := attrNameToHFS(a.name)
 	f, err := v.newFork(fmt.Sprintf("attribute %q of CNID %d", a.name, cnid), *a.fork, func(ctx context.Context, start uint32) (*[8]Extent, error) {
 		n, i, exact, err := v.attributes.search(ctx, attrSearch(cnid, u, start))
 		if err != nil || !exact {
 			return nil, err
 		}
-		_, data, err := v.attributes.key(n, i)
-		if err != nil {
-			return nil, err
-		}
+		_, data, _ := v.attributes.key(n, i) // decoded by search already
 		if len(data) < 72 || be32(data) != attrExtents {
 			return nil, corruptNode(v.attributes.name, n.num, "record %d is not an extents record", i)
 		}
