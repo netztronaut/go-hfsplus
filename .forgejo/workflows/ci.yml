@@ -175,6 +175,10 @@ jobs:
       - name: Fuzz
         env:
           TARGETS: ${{ matrix.targets }}
+          # Go starts one worker per host CPU (32 here), each holding a fixture image and its
+          # clones: the hfsplus targets then pass the runner container's 8 GiB and the pod is
+          # killed without a word. The runners have 8 CPUs; four workers stay under 1 GiB.
+          FUZZ_PARALLEL: "4"
         run: |
           case "${{ forgejo.event_name }}" in
           schedule | workflow_dispatch) fuzztime=10m ;;
@@ -184,7 +188,7 @@ jobs:
           for target in $TARGETS; do
             pkg=${target%%:*} name=${target#*:}
             echo "::group::$pkg $name ($fuzztime)"
-            go test -run='^$' -fuzz="^$name\$" -fuzztime="$fuzztime" "$pkg" || status=1
+            go test -run='^$' -fuzz="^$name\$" -fuzztime="$fuzztime" -parallel="$FUZZ_PARALLEL" "$pkg" || status=1
             echo "::endgroup::"
           done
           exit $status
