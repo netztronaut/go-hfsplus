@@ -152,3 +152,7 @@ Not yet checked against a real disk: an Intel system disk this project installed
 
 MIT. The Unicode tables are derived from the Unicode Character Database; see
 `hfsplus/unicode_tables.go` for its notice.
+
+## Contributing
+
+Issues and pull requests are welcome.
